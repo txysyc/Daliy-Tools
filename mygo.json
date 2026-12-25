@@ -1,0 +1,8 @@
+{
+  "name": "Daily Tools",
+  "slug": "daily-tools",
+  "identifier": "app.dailytools.desktop",
+  "version": "0.0.1",
+  "icon": "assets/icon.png",
+  "out": ".cache/mygo"
+}

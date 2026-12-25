@@ -1,0 +1,9 @@
+/dist/
+/node_modules/
+*.exe
+*.test
+*.png
+*.vault
+*.tmp
+/.cache/
+!/assets/icon.png
