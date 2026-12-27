@@ -15,6 +15,7 @@ import (
 	"dailytools/internal/kit"
 	"dailytools/internal/settingsui"
 	"dailytools/internal/shell"
+	"dailytools/internal/updater"
 	"dailytools/internal/vault"
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -30,6 +31,7 @@ var notices string
 var guide string
 
 func main() {
+	updater.CleanupOldBinary()
 	var meta struct{ Name, Version string }
 	if err := json.Unmarshal(config, &meta); err != nil {
 		log.Fatal(err)
@@ -130,11 +132,16 @@ func main() {
 			OpenDir: openDir,
 		})
 		settings := settingsui.New(nil, donutApp, settingsui.Hooks{
+			Version: meta.Version,
 			Updater: win.Update,
 			OpenDir: openDir,
 			OpenInExplorer: func(dir string) {
 				_ = exec.Command("explorer.exe", dir).Start()
 			},
+			OpenURL: func(rawURL string) {
+				_ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", rawURL).Start()
+			},
+			QuitApp: mygo.App.Quit,
 			OnMigrated: func(rep appdata.MigrateReport) {
 				if vaultStore != nil {
 					vaultStore.SetPath(appdata.VaultPath())

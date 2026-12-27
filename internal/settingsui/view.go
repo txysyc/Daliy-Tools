@@ -3,14 +3,17 @@
 package settingsui
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"dailytools/internal/appdata"
 	"dailytools/internal/donut"
 	"dailytools/internal/donutui"
 	"dailytools/internal/kit"
+	"dailytools/internal/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -20,6 +23,7 @@ var (
 	dbIc      = kit.SVG("M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3z M4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6 M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3")
 	cpuIc     = kit.SVG("M6 6h12v12H6z M9 2v4 M15 2v4 M9 18v4 M15 18v4 M2 9h4 M2 15h4 M18 9h4 M18 15h4")
 	dlIc      = kit.SVG("M12 3v12m0 0-4-4m4 4 4-4 M4 17v3h16v-3")
+	refreshIc = kit.SVG("M20 11a8 8 0 1 0 2 5.3 M20 4v7h-7")
 	alertIc   = kit.SVG("M12 3 2 20h20z M12 9v5 M12 17v.1")
 	checkIc   = kit.SVG("M4 12l5 5 11-11")
 	greenBg   = s.Hex("#E6F6F2")
@@ -30,10 +34,18 @@ var (
 
 // Hooks connects the settings page to host dialogs, OS explorer, and live reloads.
 type Hooks struct {
+	Version        string
 	Updater        func(func())
 	OpenDir        func(title, defaultPath string, done func(string))
 	OpenInExplorer func(dir string)
+	OpenURL        func(rawURL string)
+	QuitApp        func()
 	OnMigrated     func(report appdata.MigrateReport)
+
+	// Optional overrides for deterministic unit tests.
+	CheckUpdate    func(ctx context.Context, currentVersion string) (updater.ReleaseInfo, error)
+	DownloadUpdate func(ctx context.Context, info updater.ReleaseInfo, onProgress func(updater.DownloadProgress)) (string, error)
+	ApplyUpdate    func(stagedPath string) error
 }
 
 // App owns reactive state for the Data & Settings page.
@@ -50,23 +62,39 @@ type App struct {
 	migrating   *ui.Signal[bool]
 	notice      *ui.Signal[string]
 	errMsg      *ui.Signal[string]
+
+	updChecking    *ui.Signal[bool]
+	updDownloading *ui.Signal[bool]
+	updApplying    *ui.Signal[bool]
+	updInfo        *ui.Signal[*updater.ReleaseInfo]
+	updStagedPath  *ui.Signal[string]
+	updStatus      *ui.Signal[string]
+	updErr         *ui.Signal[string]
+	updCancel      context.CancelFunc
 }
 
 // New creates a settings controller backed by mgr (defaults to appdata package manager when nil)
 // and the shared Donut controller for GeoIP and Xray state.
 func New(mgr *appdata.Manager, donutApp *donutui.App, hooks Hooks) *App {
 	a := &App{
-		mgr:         mgr,
-		donut:       donutApp,
-		hooks:       hooks,
-		dataDir:     ui.NewSignal(""),
-		defaultDir:  ui.NewSignal(""),
-		isCustom:    ui.NewSignal(false),
-		vaultExists: ui.NewSignal(false),
-		vaultSize:   ui.NewSignal[int64](0),
-		migrating:   ui.NewSignal(false),
-		notice:      ui.NewSignal(""),
-		errMsg:      ui.NewSignal(""),
+		mgr:            mgr,
+		donut:          donutApp,
+		hooks:          hooks,
+		dataDir:        ui.NewSignal(""),
+		defaultDir:     ui.NewSignal(""),
+		isCustom:       ui.NewSignal(false),
+		vaultExists:    ui.NewSignal(false),
+		vaultSize:      ui.NewSignal[int64](0),
+		migrating:      ui.NewSignal(false),
+		notice:         ui.NewSignal(""),
+		errMsg:         ui.NewSignal(""),
+		updChecking:    ui.NewSignal(false),
+		updDownloading: ui.NewSignal(false),
+		updApplying:    ui.NewSignal(false),
+		updInfo:        ui.NewSignalFunc[*updater.ReleaseInfo](nil, nil),
+		updStagedPath:  ui.NewSignal(""),
+		updStatus:      ui.NewSignal(""),
+		updErr:         ui.NewSignal(""),
 	}
 	a.refreshDataDir()
 	return a
@@ -234,11 +262,233 @@ func (a *App) View() {
 				})
 			})
 
+			a.updateCard()
 			a.dataDirCard()
 			if a.donut != nil {
 				a.geoipCard()
 				a.xrayCard()
 			}
+		})
+	})
+}
+
+func (a *App) appVersion() string {
+	v := strings.TrimSpace(a.hooks.Version)
+	if v == "" {
+		return "0.0.0"
+	}
+	return strings.TrimPrefix(strings.TrimPrefix(v, "v"), "V")
+}
+
+func (a *App) checkAppUpdate() {
+	if a.updChecking.Peek() || a.updDownloading.Peek() || a.updApplying.Peek() {
+		return
+	}
+	a.updChecking.Set(true)
+	a.updErr.Set("")
+	a.updStatus.Set("正在检查 GitHub Releases 最新版本...")
+	ver := a.appVersion()
+
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		var (
+			info updater.ReleaseInfo
+			err  error
+		)
+		if a.hooks.CheckUpdate != nil {
+			info, err = a.hooks.CheckUpdate(ctx, ver)
+		} else {
+			info, err = updater.CheckLatest(ctx, updater.DefaultRepo, ver, "")
+		}
+		a.post(func() {
+			a.updChecking.Set(false)
+			if err != nil {
+				a.updErr.Set(err.Error())
+				a.updStatus.Set("")
+				return
+			}
+			copyInfo := info
+			a.updInfo.Set(&copyInfo)
+			a.updStagedPath.Set("")
+			a.updErr.Set("")
+			if info.HasUpdate {
+				a.updStatus.Set(fmt.Sprintf("发现新版本 v%s，可点击下方按钮自动下载更新", info.LatestVersion))
+			} else {
+				a.updStatus.Set(fmt.Sprintf("当前已是最新版本（v%s）", ver))
+			}
+		})
+	}()
+}
+
+func (a *App) startAppUpdateDownload() {
+	infoPtr := a.updInfo.Peek()
+	if infoPtr == nil || !infoPtr.HasUpdate || a.updDownloading.Peek() || a.updApplying.Peek() {
+		return
+	}
+	info := *infoPtr
+	ctx, cancel := context.WithCancel(context.Background())
+	a.updCancel = cancel
+	a.updDownloading.Set(true)
+	a.updErr.Set("")
+	a.updStatus.Set(fmt.Sprintf("准备下载 v%s...", info.LatestVersion))
+
+	go func() {
+		var (
+			staged string
+			err    error
+		)
+		onProgress := func(p updater.DownloadProgress) {
+			line := p.Format()
+			a.post(func() { a.updStatus.Set(line) })
+		}
+		if a.hooks.DownloadUpdate != nil {
+			staged, err = a.hooks.DownloadUpdate(ctx, info, onProgress)
+		} else {
+			staged, err = updater.DownloadUpdate(ctx, info, "", "", onProgress)
+		}
+		a.post(func() {
+			a.updDownloading.Set(false)
+			a.updCancel = nil
+			if err != nil {
+				if err == context.Canceled {
+					a.updStatus.Set("已取消下载更新")
+					return
+				}
+				a.updErr.Set(err.Error())
+				a.updStatus.Set("")
+				return
+			}
+			a.updStagedPath.Set(staged)
+			a.updErr.Set("")
+			a.updStatus.Set(fmt.Sprintf("v%s 已下载并校验通过，点击「立即重启并更新」完成升级", info.LatestVersion))
+		})
+	}()
+}
+
+func (a *App) cancelAppUpdateDownload() {
+	if a.updCancel != nil {
+		a.updCancel()
+	}
+}
+
+func (a *App) applyAppUpdate() {
+	staged := strings.TrimSpace(a.updStagedPath.Peek())
+	if staged == "" || a.updApplying.Peek() {
+		return
+	}
+	a.updApplying.Set(true)
+	a.updErr.Set("")
+	a.updStatus.Set("正在替换程序并重启...")
+
+	var err error
+	if a.hooks.ApplyUpdate != nil {
+		err = a.hooks.ApplyUpdate(staged)
+	} else {
+		err = updater.ApplyAndRestart(staged, a.hooks.QuitApp)
+	}
+	if err != nil {
+		a.updApplying.Set(false)
+		a.updErr.Set(err.Error())
+		a.updStatus.Set("")
+	}
+}
+
+func (a *App) updateCard() {
+	ui.Column().Style(s.Of(kit.CardStyle, s.Gap(12))).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+			kit.Icon(refreshIc, 16, kit.Accent)
+			kit.Text("应用更新", 14.5, kit.Ink).Style(s.FontWeight(s.Bold))
+			ui.Spacer()
+			ui.Dynamic(func() {
+				info := a.updInfo.Get()
+				switch {
+				case info != nil && info.HasUpdate:
+					kit.StatusPill("新版本 v"+info.LatestVersion, nil, kit.Accent, kit.Pale)
+				case info != nil && !info.HasUpdate:
+					kit.StatusPill("已是最新", checkIc, kit.Green, greenBg)
+				default:
+					kit.StatusPill("v"+a.appVersion(), nil, kit.Muted, kit.Bg)
+				}
+			})
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(9), s.Background(kit.Bg), s.Gap(10), s.Align(s.Center)).Children(func() {
+			kit.Text(fmt.Sprintf("当前版本：v%s  ·  更新源：%s", a.appVersion(), updater.DefaultRepo), 12.5, kit.Ink).Style(s.Grow(1), s.MinWidth(0))
+		})
+
+		ui.Show(func() bool {
+			info := a.updInfo.Get()
+			return info != nil && info.HasUpdate
+		}, func() {
+			ui.Dynamic(func() {
+				info := a.updInfo.Get()
+				if info == nil || !info.HasUpdate {
+					return
+				}
+				meta := "发现新版本 v" + info.LatestVersion
+				if info.AssetSize > 0 {
+					meta += fmt.Sprintf("（%.1f MB）", float64(info.AssetSize)/(1024*1024))
+				}
+				ui.Column().Style(s.Width(s.Fill), s.Padding(10, 12), s.Radius(9), s.Background(kit.Pale.Alpha(0.65)), s.Gap(5)).Children(func() {
+					kit.Text(meta, 12.5, kit.Accent).Style(s.FontWeight(s.Semibold))
+					if notes := strings.TrimSpace(info.Notes); notes != "" {
+						lines := strings.Split(strings.ReplaceAll(notes, "\r\n", "\n"), "\n")
+						if len(lines) > 6 {
+							lines = append(lines[:6], "...")
+						}
+						kit.Text(strings.Join(lines, "\n"), 12, kit.Ink)
+					}
+				})
+			})
+		})
+
+		ui.Show(func() bool {
+			return a.updStatus.Get() != "" || a.updErr.Get() != ""
+		}, func() {
+			ui.Dynamic(func() {
+				if errMsg := a.updErr.Get(); errMsg != "" {
+					kit.Text(errMsg, 12, kit.Danger)
+					return
+				}
+				kit.Text(a.updStatus.Get(), 12, kit.Accent)
+			})
+		})
+
+		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+			ui.Dynamic(func() {
+				if a.updDownloading.Get() {
+					softBtn("取消下载", amber, amberBg, nil, a.cancelAppUpdateDownload)
+					return
+				}
+				if a.updStagedPath.Get() != "" {
+					kit.ActionDyn(func() string {
+						if a.updApplying.Get() {
+							return "正在重启..."
+						}
+						return "立即重启并更新"
+					}, refreshIc, kit.Paper, kit.Accent, func() bool { return !a.updApplying.Get() }, a.applyAppUpdate)
+					if info := a.updInfo.Get(); info != nil && info.ReleaseURL != "" && a.hooks.OpenURL != nil {
+						ghostBtn("查看发布页", kit.Ink, nil, func() { a.hooks.OpenURL(info.ReleaseURL) })
+					}
+					return
+				}
+				info := a.updInfo.Get()
+				if info != nil && info.HasUpdate {
+					kit.ActionDyn("下载新版本", dlIc, kit.Paper, kit.Accent, nil, a.startAppUpdateDownload)
+					if info.ReleaseURL != "" && a.hooks.OpenURL != nil {
+						softBtn("查看发布页", kit.Ink, kit.Bg, nil, func() { a.hooks.OpenURL(info.ReleaseURL) })
+					}
+					ghostBtn("重新检查", kit.Muted, func() bool { return !a.updChecking.Get() }, a.checkAppUpdate)
+					return
+				}
+				kit.ActionDyn(func() string {
+					if a.updChecking.Get() {
+						return "检查中..."
+					}
+					return "检查更新"
+				}, refreshIc, kit.Paper, kit.Accent, func() bool { return !a.updChecking.Get() }, a.checkAppUpdate)
+			})
 		})
 	})
 }

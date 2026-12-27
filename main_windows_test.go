@@ -72,7 +72,7 @@ func TestDesktop(t *testing.T) {
 		donutIPTool(donutApp),
 		donutChainTool(donutApp),
 	)
-	settings := settingsui.New(nil, donutApp, settingsui.Hooks{})
+	settings := settingsui.New(nil, donutApp, settingsui.Hooks{Version: meta.Version})
 	app.SetSettingsView(settings.View)
 	tt := ui.NewTester(app.View, 1080, 740)
 	click := func(s string) {

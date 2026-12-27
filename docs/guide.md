@@ -46,4 +46,13 @@
 - **IP 检测**：支持检测当前系统代理出口 IP 或手动查询任意公网 IPv4 / IPv6。可按需开启 RDAP / PeeringDB 深度核验及 OpenAI API 地区探测，并支持查看评分明细、历史记录和导出 JSON 报告。
 - **固定出口**：读取本机 Clash Verge Rev 配置与订阅节点库，编辑多跳链式端口规则（入口中转 + 落地出口），一键写入全局 `Script.js` 并备份原脚本，支持直接测试固定端口出口 IP 并跳转「IP 检测」查看明细。
 
-离线 GeoIP 依赖 `GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb`（未内嵌在 EXE 中）。程序会自动查找 `EXE 同级 geoip/`、`%LOCALAPPDATA%\DailyTools\geoip/` 或开发目录 `donut-sub-tool/geoip/`，也可点击顶部 `GeoIP` 状态标签手动选择目录。
+离线 GeoIP 依赖 `GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb`（未内嵌在 EXE 中）。程序会自动查找 `EXE 同级 geoip/`、`%LOCALAPPDATA%\DailyTools\geoip/` 或自定义数据目录。缺少文件时，可在顶部提示条或左下角「数据与设置」中点击一键自动下载。
+
+## 数据与设置及自更新
+
+在左下角打开「数据与设置」可集中管理以下选项：
+
+- **应用更新**：从 GitHub Releases（`txysyc/Daliy-Tools`）检查新版本，支持自动跟随系统代理下载、校验 SHA-256 与 PE 文件头、原地替换并自动重启。
+- **数据目录与迁移**：查看当前目录与文件状态，支持将 `accounts.vault`、`geoip/` 与 `bin/xray.exe` 跨盘安全迁移并实时生效。若目标目录已存在不同的 `accounts.vault`，迁移会自动中止以防覆盖账户。
+- **离线 GeoIP 数据库**：查看两个 `.mmdb` 文件状态与大小，支持一键下载缺失文件、更新离线库或手动指定目录。
+- **Xray 内核（可选）**：仅在「订阅转换」中批量检测机场节点出口 IP 时需要，支持一键从官方 Releases 下载并校验至数据目录 `bin\xray.exe`，也可手动选择或清除。

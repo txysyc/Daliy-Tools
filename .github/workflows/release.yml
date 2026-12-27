@@ -1,0 +1,103 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          check-latest: true
+
+      - name: Validate version matches tag
+        id: meta
+        run: |
+          $config = Get-Content -LiteralPath mygo.json -Raw -Encoding UTF8 | ConvertFrom-Json
+          $version = $config.version
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $expected = "v$version"
+            if ("${{ github.ref_name }}" -ne $expected) {
+              throw "Tag '${{ github.ref_name }}' does not match mygo.json version '$expected'."
+            }
+          }
+          "version=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
+          "tag=v$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding UTF8
+
+      - name: Verify, test, and build executable
+        run: .\build.ps1
+
+      - name: Prepare release assets and notes
+        run: |
+          $version = "${{ steps.meta.outputs.version }}"
+          $srcExe = "dist\Daily Tools.exe"
+          $assetName = "Daily-Tools-windows-amd64.exe"
+          $assetPath = "dist\$assetName"
+          Copy-Item -LiteralPath $srcExe -Destination $assetPath -Force
+
+          $hash = (Get-FileHash -LiteralPath $assetPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $assetName" | Set-Content -LiteralPath "dist\SHA256SUMS.txt" -Encoding ASCII
+
+          $changelog = Get-Content -LiteralPath CHANGELOG.md -Encoding UTF8
+          $start = -1
+          $end = $changelog.Count
+          for ($i = 0; $i -lt $changelog.Count; $i++) {
+            if ($changelog[$i] -eq "## [$version]") {
+              $start = $i + 1
+              continue
+            }
+            if ($start -ge 0 -and $changelog[$i] -match '^## \[') {
+              $end = $i
+              break
+            }
+          }
+          $notes = @()
+          if ($start -ge 0 -and $end -gt $start) {
+            $notes = $changelog[$start..($end - 1)]
+          }
+          $notesText = ($notes -join "`n").Trim()
+          if (-not $notesText) {
+            $notesText = "Daily Tools v$version"
+          }
+          $footer = "`n`n## 校验值（SHA-256）`n``````text`n$hash  $assetName`n```````n"
+          ($notesText + $footer) | Set-Content -LiteralPath "dist\release-notes.md" -Encoding UTF8
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Daily-Tools-windows-amd64
+          path: |
+            dist/Daily-Tools-windows-amd64.exe
+            dist/SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $title = "Daily Tools $tag"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "dist\Daily-Tools-windows-amd64.exe" "dist\SHA256SUMS.txt" --clobber
+            gh release edit $tag --title $title --notes-file "dist\release-notes.md"
+          } else {
+            gh release create $tag "dist\Daily-Tools-windows-amd64.exe" "dist\SHA256SUMS.txt" `
+              --title $title `
+              --notes-file "dist\release-notes.md"
+          }

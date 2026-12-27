@@ -19,7 +19,7 @@ go vet ./...
 
 `mygo.json` 的 `version` 是唯一版本来源。应用在编译时嵌入此配置，Windows 文件属性也使用它。版本采用三段非负整数，不带前导零。Windows 数字版本的第四段固定为 0。
 
-初始版本为 0.0.1。日常开发、修复、测试和重复构建均不会自动升级版本。需要变更时，先提出建议版本、变更范围和兼容性影响，得到项目所有者确认后再修改配置和版本记录。不要把内部试编译当作新版本。
+初始版本为 0.1.0。日常开发、修复、测试和重复构建均不会自动升级版本。需要变更时，先提出建议版本、变更范围和兼容性影响，得到项目所有者确认后再修改配置和版本记录。不要把内部试编译当作新版本。
 
 脚本会拒绝不合法的版本号、与版本记录首项不一致的配置，以及文件版本或产品版本不匹配的构建。框架依赖版本与应用版本相互独立。
 
@@ -53,8 +53,20 @@ go run "github.com/egoist/mygo/cmd/mygo@$mygo" install-skills .
 | `internal/codexws` | Codex 日志只读读取（Windows `winsqlite3.dll`）与 WS/HTTP 分类 |
 | `internal/donut` | 订阅解析、TLS 指纹探测、MMDB 读取、IP 情报评分与 Clash Verge 脚本生成 |
 | `internal/donutui` | 订阅转换、IP 检测、固定出口三个共享状态原生 UI 页面 |
+| `internal/appdata` | 统一数据目录（`accounts.vault`、`geoip/`、`bin/xray.exe`）与安全迁移 |
+| `internal/settingsui` | 「数据与设置」页面（应用更新、数据目录迁移、GeoIP 与 Xray 管理） |
+| `internal/updater` | GitHub Releases 检查更新、SHA-256 校验、Windows 原地替换与重启 |
 | `internal/totp` | 时间动态码、配置解析和标准测试向量 |
 | `internal/vault` | Windows 用户加密、并发写入保护与文件替换 |
+
+## 自动发布工作流
+
+推送符合 `vX.Y.Z` 格式的标签（如 `v0.1.0`）会触发 `.github/workflows/release.yml`：
+
+1. 在 `windows-latest` 校验标签与 `mygo.json` 版本号一致。
+2. 运行 `.\build.ps1` 完成测试、静态检查、编译、元数据与许可核对。
+3. 生成无空格发布文件名 `Daily-Tools-windows-amd64.exe` 与 `SHA256SUMS.txt`。
+4. 从 `CHANGELOG.md` 提取对应版本说明并创建/更新 GitHub Release。
 
 ## 验收与排查
 
