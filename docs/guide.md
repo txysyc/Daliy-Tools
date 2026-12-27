@@ -29,3 +29,21 @@
 换机或重装 Windows 前，请在对应网站备好恢复码或其他验证方式。只复制 EXE 或账户文件不能保证恢复账户。
 
 如保存失败，先关闭其他实例并重新打开，检查磁盘可用空间。如账户文件无法读取，请保留原文件并确认 Windows 用户是否正确。程序会暂停保存，仍可使用临时验证。
+
+## Codex 协议分析
+
+在左侧选择「开发 → Codex 协议」，程序会以只读方式分析本机 `%USERPROFILE%\.codex` 目录下的 `logs_2.sqlite`（若不存在则尝试 `logs_1.sqlite`），并可选关联 `state_5.sqlite` 以补全对话标题、模型和工作目录。
+
+程序根据真实模型请求日志区分传输协议：`responses_websocket` 判为 **WebSocket**，`responses_http` 或 HTTP `text/event-stream` 判为 **HTTP/SSE**，同一对话中同时出现两者时判为 **混合/回退**，仅出现握手或预热失败时判为 **WS 失败**。远程控制 WebSocket 和 MCP stdio 日志会被排除，避免误判。
+
+分析过程不写入 Codex 目录，也不会读取认证密钥或对话正文。证据列表仅保留脱敏后的时间、级别、事件摘要、模型和轮次 ID。默认仅展示主对话，点击「含内部线程」可查看子代理、自动审查及未登记辅助线程；超过当前日志保留窗口的历史对话会标记为「已过期」。可点击「选择目录」切换其他数据目录，或复制 ID 与诊断摘要。
+
+## 网络工具（订阅转换 / IP 检测 / 固定出口）
+
+左侧「网络」分类集成三个共享状态的代理分析工具：
+
+- **订阅转换**：支持粘贴 Base64 订阅、Clash YAML、节点链接、打开本地文件或本地拉取订阅链接；可筛选节点、批量检测出口 IP、探测 TLS 自签证书指纹，并导出分享链接 TXT 或 Donut JSON。
+- **IP 检测**：支持检测当前系统代理出口 IP 或手动查询任意公网 IPv4 / IPv6。可按需开启 RDAP / PeeringDB 深度核验及 OpenAI API 地区探测，并支持查看评分明细、历史记录和导出 JSON 报告。
+- **固定出口**：读取本机 Clash Verge Rev 配置与订阅节点库，编辑多跳链式端口规则（入口中转 + 落地出口），一键写入全局 `Script.js` 并备份原脚本，支持直接测试固定端口出口 IP 并跳转「IP 检测」查看明细。
+
+离线 GeoIP 依赖 `GeoLite2-City.mmdb` 与 `GeoLite2-ASN.mmdb`（未内嵌在 EXE 中）。程序会自动查找 `EXE 同级 geoip/`、`%LOCALAPPDATA%\DailyTools\geoip/` 或开发目录 `donut-sub-tool/geoip/`，也可点击顶部 `GeoIP` 状态标签手动选择目录。

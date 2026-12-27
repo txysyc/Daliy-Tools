@@ -12,6 +12,7 @@ import (
 	"sync"
 	"unsafe"
 
+	"dailytools/internal/appdata"
 	"dailytools/internal/totp"
 	"golang.org/x/sys/windows"
 )
@@ -23,12 +24,28 @@ type Store struct {
 	ready    bool
 }
 
+func New(path string) *Store {
+	return &Store{path: filepath.Clean(path)}
+}
+
 func Default() (*Store, error) {
-	dir, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, 0)
-	if err != nil {
-		return nil, err
-	}
-	return &Store{path: filepath.Join(dir, "DailyTools", "accounts.vault")}, nil
+	return New(appdata.VaultPath()), nil
+}
+
+// Path returns the current encrypted vault file path.
+func (s *Store) Path() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.path
+}
+
+// SetPath switches the vault store to a new file path; call Load/Reload afterwards.
+func (s *Store) SetPath(path string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.path = filepath.Clean(path)
+	s.ready = false
+	s.revision = [32]byte{}
 }
 
 func protect(data []byte, encrypt bool) ([]byte, error) {

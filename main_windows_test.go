@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"image/png"
 	"os"
@@ -10,6 +11,10 @@ import (
 	"time"
 
 	"dailytools/internal/authui"
+	"dailytools/internal/codexui"
+	"dailytools/internal/codexws"
+	"dailytools/internal/donutui"
+	"dailytools/internal/settingsui"
 	"dailytools/internal/shell"
 	"dailytools/internal/totp"
 	"github.com/egoist/mygo/ui"
@@ -26,6 +31,19 @@ func (fixtures) Save([]totp.Account) error { return nil }
 func (fixtures) ReadText() string          { return "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" }
 func (fixtures) WriteText(string)          {}
 
+func assertClean(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if u := tt.Untracked(); len(u) > 0 {
+		t.Fatalf("untracked signal reads: %v", u)
+	}
+	if se := tt.StaticEffects(); len(se) > 0 {
+		t.Fatalf("static effects: %v", se)
+	}
+	if ow := tt.OwnedWrites(); len(ow) > 0 {
+		t.Fatalf("owned writes: %v", ow)
+	}
+}
+
 func TestDesktop(t *testing.T) {
 	var meta struct{ Name, Version string }
 	if err := json.Unmarshal(config, &meta); err != nil {
@@ -35,14 +53,33 @@ func TestDesktop(t *testing.T) {
 		t.Fatal("missing embedded documents")
 	}
 	a := authui.New(fixtures{}, fixtures{}, func() time.Time { return time.Unix(72, 0) })
-	app := shell.New(meta.Name, meta.Version, guide, notices, authTool(a))
-	tt := ui.NewTester(app.View, 1000, 690)
+	codex := codexui.New(`C:\demo\.codex`, func(context.Context, string) (codexws.Report, error) {
+		return codexws.Report{
+			Dir:          `C:\demo\.codex`,
+			LogFile:      "logs_2.sqlite",
+			TotalThreads: 1,
+			WSCount:      1,
+			Threads: []codexws.ThreadReport{
+				{ID: "thr-demo-1", Title: "示例 WS 对话", Model: "gpt-demo", Protocol: codexws.ProtoWS, WSTurns: 2, WSEvents: 4},
+			},
+		}, nil
+	}, fixtures{}, func() time.Time { return time.Unix(72, 0) })
+	donutApp := donutui.New(fixtures{}, func() time.Time { return time.Unix(72, 0) })
+	app := shell.New(meta.Name, meta.Version, guide, notices,
+		authTool(a),
+		codexTool(codex),
+		donutSubTool(donutApp),
+		donutIPTool(donutApp),
+		donutChainTool(donutApp),
+	)
+	settings := settingsui.New(nil, donutApp, settingsui.Hooks{})
+	app.SetSettingsView(settings.View)
+	tt := ui.NewTester(app.View, 1080, 740)
 	click := func(s string) {
 		t.Helper()
 		if err := tt.Click(s); err != nil {
 			t.Fatal(err)
 		}
-		tt.Frame()
 	}
 	snap := func(name string) {
 		if dir := os.Getenv("DAILY_PREVIEW"); dir != "" {
@@ -85,7 +122,7 @@ func TestDesktop(t *testing.T) {
 	if tt.HasText("359 152") {
 		t.Fatal("temporary state persisted")
 	}
-	tt.SetSize(810, 580)
+	tt.Resize(840, 600)
 	click("我的账户")
 	click("工作邮箱")
 	snap("compact")
@@ -96,12 +133,30 @@ func TestDesktop(t *testing.T) {
 	if tt.HasText("359 152") {
 		t.Fatal("account not cleared")
 	}
+	tt.Resize(1080, 740)
+	click("Codex 协议")
+	tt.Advance(20 * time.Millisecond)
+	if !tt.HasText("Codex 协议分析") || !tt.HasText("示例 WS 对话") {
+		t.Fatal("codex tool", tt.Texts())
+	}
+	snap("codex-shell")
+	click("订阅转换")
+	if !tt.HasText("解析节点") {
+		t.Fatal("donut sub tool", tt.Texts())
+	}
+	snap("donut-shell")
+	click("数据与设置")
+	if !tt.HasText("数据目录与迁移") || !tt.HasText("离线 GeoIP 数据库") {
+		t.Fatal("settings page", tt.Texts())
+	}
+	snap("settings-shell")
+	assertClean(t, tt)
 }
 
 func TestToolNavigation(t *testing.T) {
 	left := 0
 	tool := func(id, name, group, kw string) shell.Tool {
-		return shell.Tool{ID: id, Name: name, Group: group, Keywords: kw, Icon: authui.Icon, View: func(c *ui.Context) { ui.Text(c, "page-"+id) }, Leave: func() { left++ }}
+		return shell.Tool{ID: id, Name: name, Group: group, Keywords: kw, Icon: authui.Icon, View: func() { ui.Text("page-" + id) }, Leave: func() { left++ }}
 	}
 	app := shell.New("Daily Tools", "test", guide, notices, tool("a", "测试一", "通用", "first"), tool("b", "测试二", "文本", "second"))
 	tt := ui.NewTester(app.View, 900, 620)
@@ -111,14 +166,12 @@ func TestToolNavigation(t *testing.T) {
 		t.Fatal("keyword filtering", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEnter)
-	tt.Frame()
 	if !tt.HasText("page-b") || left != 1 {
 		t.Fatal("keyboard navigation", tt.Texts())
 	}
 	if err := tt.Click("测试一"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
 	if !tt.HasText("page-a") || left != 2 {
 		t.Fatal("navigation")
 	}
@@ -131,4 +184,22 @@ func TestToolNavigation(t *testing.T) {
 	if !tt.HasText("测试二") {
 		t.Fatal("reset")
 	}
+	// Collapse and expand group tree node.
+	if err := tt.Click("文本"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("测试二") {
+		t.Fatal("expected group to collapse")
+	}
+	// Searching temporarily reveals matching tool inside collapsed group.
+	tt.Key(ui.Cmd, ui.KeyK)
+	tt.Type("second")
+	if !tt.HasText("测试二") {
+		t.Fatal("search should auto-expand matching group")
+	}
+	tt.Key(0, ui.KeyEnter)
+	if !tt.HasText("page-b") || !tt.HasText("测试二") {
+		t.Fatal("opening a tool should expand its group")
+	}
+	assertClean(t, tt)
 }

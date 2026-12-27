@@ -25,10 +25,9 @@ go vet ./...
 
 ## 项目级 MyGo 技能
 
-项目通过 [MyGo 官方 CLI](https://github.com/egoist/mygo/blob/v0.10.0/docs/cli.md#mygo-install-skills) 安装与当前依赖 v0.10.0 一致的两项技能。它们仅供开发使用，不会随 EXE 分发。
+项目通过 [MyGo 官方 CLI](https://github.com/egoist/mygo/blob/v1.0.0-beta.16/docs/cli.md#mygo-install-skills) 安装与当前依赖 `v1.0.0-beta.16` 一致的技能。它们仅供开发使用，不会随 EXE 分发。
 
-- [mygo-maintenance](../.agents/skills/mygo-maintenance/SKILL.md) 指导原生 UI 的控件生命周期、焦点、线程和测试。
-- [mygo-native-modules](../.agents/skills/mygo-native-modules/SKILL.md) 用于开发平台原生模块。
+- [mygo-skills](../.agents/skills/mygo-skills/SKILL.md) 入口按当前 `go.mod` 锁定的 MyGo 版本动态加载 `maintenance` / `native-modules` / `automation` 等指南。
 
 更新框架后可在项目根目录执行以下命令。官方命令会覆盖内置技能的同名文件，请将项目特有的维护说明保留在此文档中。
 
@@ -41,7 +40,7 @@ go run "github.com/egoist/mygo/cmd/mygo@$mygo" install-skills .
 
 1. 在 `internal` 下新建工具包。尽量分开计算逻辑、界面和系统调用。平台专用代码放在带平台后缀的文件中。
 2. 在 `main_windows.go` 组装依赖，参照 `authTool` 构造一个 `shell.Tool` 并传给 `shell.New`。第一个工具是默认页。ID 必须唯一并保持稳定。
-3. 设置名称、分类、搜索关键词、SVG 图标和视图函数。分类按首次出现顺序展示。侧栏只管理工具入口，账户等业务数据放在工具页内。
+3. 设置名称、分类、搜索关键词、SVG 图标、`GroupIcon`（可选分类图标）和视图函数。分类按首次出现顺序以可折叠树形目录展示。侧栏只管理工具入口，账户等业务数据放在工具页内。
 4. 有临时状态时实现 `Leave`，清理输入或停止后台工作。切换工具、打开指南或关于页面时会调用它。搜索或重复点击当前工具不会触发离开。
 5. 更新使用指南、测试和必要的许可信息。仅在需要变更图标时运行 `go run ./cmd/icon`。
 
@@ -50,6 +49,10 @@ go run "github.com/egoist/mygo/cmd/mygo@$mygo" install-skills .
 | `internal/shell` | 侧栏、分类、搜索、页面切换、指南和关于 |
 | `internal/kit` | 共享配色、按钮、文字和图标 |
 | `internal/authui` | 验证器界面、账户选择、保存和核对 |
+| `internal/codexui` | Codex 对话传输协议分析界面与筛选 |
+| `internal/codexws` | Codex 日志只读读取（Windows `winsqlite3.dll`）与 WS/HTTP 分类 |
+| `internal/donut` | 订阅解析、TLS 指纹探测、MMDB 读取、IP 情报评分与 Clash Verge 脚本生成 |
+| `internal/donutui` | 订阅转换、IP 检测、固定出口三个共享状态原生 UI 页面 |
 | `internal/totp` | 时间动态码、配置解析和标准测试向量 |
 | `internal/vault` | Windows 用户加密、并发写入保护与文件替换 |
 

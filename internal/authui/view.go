@@ -7,274 +7,465 @@ import (
 
 	"dailytools/internal/kit"
 	"dailytools/internal/totp"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
 
-func (a *App) View(c *ui.Context) {
+func (a *App) View() {
+	c := ui.Current()
 	c.SetTheme(kit.Theme)
-	pad, gap := float32(26), float32(16)
-	if _, height := c.Size(); height < 620 {
-		pad, gap = 16, 12
+	size := c.Size()
+
+	padY := func() float32 {
+		if size.Get().Height < 620 {
+			return kit.CompactPadY
+		}
+		return kit.PagePadY
 	}
-	ui.Scroll(c).Fill().Padding(pad, 34).AlignItems(ui.Center).Background(kit.Bg).Children(func() {
-		ui.Column(c).FillWidth().MaxWidth(800).Gap(gap).Children(func() {
-			now := a.clock()
-			ui.Row(c).Gap(12).Children(func() {
-				kit.Text(c, "2FA 验证器", 25, kit.Ink).Bold()
-				ui.Spacer(c)
-				kit.Icon(c, lock, 15, kit.Green)
-				kit.Text(c, "离线运行", 13, kit.Green)
-			})
-			a.switcher(c)
-			if a.problem != "" {
-				kit.Text(c, a.problem, 13, kit.Danger)
-			}
-			if a.selected < 0 {
-				a.input(c)
-			} else {
-				a.accountHeader(c)
-			}
-			item, err := a.current()
-			if err != nil {
-				kit.Text(c, err.Error(), 13, kit.Danger)
-			}
-			a.card(c, item, now)
-			a.verify(c, item, now)
-		})
-	})
-	a.picker(c)
-	a.dialogs(c)
-}
+	padX := func() float32 {
+		if size.Get().Width < 660 {
+			return kit.CompactPadX
+		}
+		return kit.PagePadX
+	}
+	gap := func() float32 {
+		if size.Get().Height < 620 {
+			return 11
+		}
+		return 15
+	}
 
-func (a *App) switcher(c *ui.Context) {
-	ui.Row(c).Gap(8).Children(func() {
-		tab := func(label string, sym *ui.SVG, active bool) bool {
-			b := ui.ButtonBase(c.Key(label)).Label(label).Height(36).Radius(9).Gap(7).PaddingX(12)
-			color := kit.Muted
-			if active {
-				b.Background(kit.Pale)
-				color = kit.Accent
-			} else if b.Hovered() {
-				b.Background(kit.Paper)
-			}
-			b.Children(func() {
-				kit.Icon(c, sym, 16, color)
-				kit.Text(c, label, 14, color).FontWeight(600)
-				if sym == inbox {
-					kit.Text(c, fmt.Sprint(len(a.accounts)), 12, color)
-				}
+	ui.ScrollView().Style(
+		s.Width(s.Fill),
+		s.Height(s.Fill),
+		s.Background(kit.Bg),
+		s.Dynamic(func() s.Attr {
+			return s.Padding(padY(), padX())
+		}),
+	).Children(func() {
+		ui.Column().Style(
+			s.Width(s.Fill),
+			s.MaxWidth(820),
+			s.Gap(gap),
+		).Children(func() {
+			kit.PageHeader("2FA 验证器", func() {
+				kit.StatusPill("离线运行", lock, kit.Green, s.Hex("#E6F6F2"))
 			})
-			return b.Clicked()
-		}
-		if tab("临时验证", bolt, a.selected < 0) && a.selected >= 0 {
-			a.selectAccount(-1)
-			c.Invalidate()
-		}
-		if tab("我的账户", inbox, a.selected >= 0) {
-			a.query = ""
-			a.picking = true
-			c.Invalidate()
-		}
-		ui.Spacer(c)
-		if a.selected < 0 {
-			item, _ := a.current()
-			if kit.Action(c, "保存账户", plus, kit.Paper, kit.Accent, item.Valid() && a.store != nil) {
-				a.name = item.Name
-				a.formError = ""
-				a.editing = true
-			}
-		}
-	})
-}
-
-func (a *App) picker(c *ui.Context) {
-	ui.Modal(c, &a.picking, func() {
-		ui.Column(c).Width(395).Padding(8).Gap(14).Children(func() {
-			kit.Text(c, "选择账户", 20, kit.Ink).Bold()
-			if len(a.accounts) == 0 {
-				ui.Column(c).Height(130).Center().Gap(12).Children(func() {
-					kit.Icon(c, inbox, 32, kit.Muted)
-					kit.Text(c, "暂无已保存账户", 15, kit.Ink).Bold()
-					kit.Text(c, "在临时验证中输入密钥，点击「保存账户」。", 13, kit.Muted)
-				})
-			} else {
-				field := ui.SearchField(c.Key("search"), &a.query).AutoFocus().Label("搜索账户").Placeholder("搜索账户").Height(38)
-				first := -1
-				ui.Scroll(c).Height(float32(min(5, len(a.accounts)) * 46)).Gap(4).Children(func() {
-					for i, item := range a.accounts {
-						if !strings.Contains(strings.ToLower(item.Name), strings.ToLower(strings.TrimSpace(a.query))) {
-							continue
-						}
-						if first < 0 {
-							first = i
-						}
-						b := ui.ButtonBase(c.Key(item.Name)).Label(item.Name).Height(42).Gap(10).Radius(8).PaddingX(10)
-						if i == a.selected {
-							b.Background(kit.Pale)
-						} else if b.Hovered() {
-							b.Background(kit.Paper)
-						}
-						b.Children(func() {
-							kit.Icon(c, key, 17, kit.Accent)
-							kit.Text(c, item.Name, 14, kit.Ink).SingleLine().Grow(1).MinWidth(0).Tooltip(item.Name)
-							if i == a.selected {
-								kit.Icon(c, check, 16, kit.Accent)
-							}
-						})
-						if b.Clicked() {
-							a.selectAccount(i)
-							a.picking = false
-							c.Invalidate()
-						}
+			a.switcher()
+			ui.Show(func() bool { return a.problem.Get() != "" }, func() {
+				kit.Text(a.problem, 13, kit.Danger)
+			})
+			ui.Show(func() bool { return a.selected.Get() < 0 }, func() {
+				a.input()
+			}, func() {
+				a.accountHeader()
+			})
+			ui.Show(func() bool {
+				_, err := a.current()
+				return err != nil
+			}, func() {
+				kit.Text(func() string {
+					_, err := a.current()
+					if err != nil {
+						return err.Error()
 					}
-					if first < 0 {
-						kit.Text(c, "没有匹配的账户", 13, kit.Muted).Padding(10)
-					}
-				})
-				if first >= 0 && field.Submitted() {
-					a.selectAccount(first)
-					a.picking = false
-					c.Invalidate()
+					return ""
+				}, 13, kit.Danger)
+			})
+			a.card()
+			a.verify()
+		})
+	})
+
+	a.picker()
+	a.dialogs()
+}
+
+func (a *App) switcher() {
+	ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Width(s.Fill)).Children(func() {
+		tab := func(label string, sym *ui.SVG, active func() bool, showCount bool, onClick func()) {
+			fg := func() s.Color {
+				if active() {
+					return kit.Accent
 				}
+				return kit.Muted
 			}
-			ui.Row(c).Justify(ui.End).Children(func() {
-				if kit.Action(c, "关闭", nil, kit.Ink, kit.Paper, true) {
-					a.picking = false
+			ui.ButtonBase().Label(label).Style(
+				s.Height(36),
+				s.Radius(9),
+				s.Gap(7),
+				s.Padding(0, 12),
+				s.Align(s.Center),
+				s.Hover(s.Background(kit.Paper)),
+				s.When(active, s.Background(kit.Pale)),
+			).OnClick(onClick).Children(func() {
+				ui.Icon(sym).Style(s.FontSize(16), s.TextColor(fg), s.NoShrink(true))
+				ui.Text(label).Style(s.FontSize(14), s.TextColor(fg), s.FontWeight(s.Semibold), s.NoWrap(true))
+				if showCount {
+					ui.Text(func() string { return fmt.Sprint(len(a.accounts.Get())) }).Style(s.FontSize(12), s.TextColor(fg), s.NoWrap(true))
 				}
 			})
-		})
-	})
-}
-
-func (a *App) accountHeader(c *ui.Context) {
-	item := a.accounts[a.selected]
-	ui.Row(c).Gap(8).Height(75).PaddingX(15).Background(kit.Paper).Border(1, kit.Line).Radius(12).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(5).Children(func() {
-			kit.Text(c, item.Name, 17, kit.Ink).Bold().SingleLine().Tooltip(item.Name)
-			kit.Text(c, fmt.Sprintf("已加密保存    ·    %s    ·    %d 位    ·    %d 秒", item.Algorithm, item.Digits, item.Period), 13, kit.Muted)
-		})
-		if kit.Small(c, "重命名", edit, kit.Muted) {
-			a.name = item.Name
-			a.formError = ""
-			a.editing = true
 		}
-		if kit.Small(c, "删除账户", trash, kit.Danger) {
-			a.deleting = true
-		}
-	})
-}
 
-func (a *App) input(c *ui.Context) {
-	ui.Column(c).Gap(9).Children(func() {
-		ui.Row(c).Height(32).Gap(7).Children(func() {
-			kit.Icon(c, key, 17, kit.Muted)
-			kit.Text(c, "验证密钥", 14, kit.Ink).FontWeight(600)
-			ui.Spacer(c)
-			if a.secret == "" {
-				kit.Text(c, "临时使用，不自动保存", 12, kit.Muted)
-			}
-			if a.secret != "" && kit.Small(c, "清空密钥", trash, kit.Muted) {
+		tab("临时验证", bolt, func() bool { return a.selected.Get() < 0 }, false, func() {
+			if a.selected.Peek() >= 0 {
 				a.selectAccount(-1)
-				c.Invalidate()
 			}
 		})
-		ui.Row(c).Gap(9).Children(func() {
-			ui.Row(c).Grow(1).MinWidth(0).Radius(10).Background(kit.Paper).Border(1, kit.Line).Padding(4, 6, 4, 14).Height(46).Children(func() {
-				field := ui.TextInputBase(c.Key(a.generation), &a.secret).Grow(1).MinWidth(0).Height(34).Label("输入密钥").Placeholder("输入 Base32 密钥或 otpauth:// 链接")
-				if !a.reveal {
-					field.Password()
-				}
-				if field.Changed() {
-					a.resetCheck()
-					c.Invalidate()
-				}
-				caption, ic := "显示密钥", eye
-				if a.reveal {
-					caption = "隐藏密钥"
-					ic = hide
-				}
-				if kit.Small(c, caption, ic, kit.Muted) {
-					a.reveal = !a.reveal
-					c.Invalidate()
-				}
+		tab("我的账户", inbox, func() bool { return a.selected.Get() >= 0 }, true, func() {
+			a.query.Set("")
+			a.picking.Set(true)
+		})
+		ui.Spacer()
+		ui.Show(func() bool { return a.selected.Get() < 0 }, func() {
+			kit.ActionDyn("保存账户", plus, kit.Paper, kit.Accent, func() bool {
+				item, err := a.current()
+				return err == nil && item.Valid() && a.store != nil
+			}, func() {
+				item, _ := a.currentPeek()
+				a.name.Set(item.Name)
+				a.formError.Set("")
+				a.editing.Set(true)
 			})
-			if kit.Action(c, "粘贴", paste, kit.Accent, kit.Pale, true) {
-				s := strings.TrimSpace(a.clip.ReadText())
-				if s != "" {
-					a.selectAccount(-1)
-					a.secret = s
-					c.Invalidate()
-				}
-			}
 		})
 	})
 }
 
-func (a *App) verify(c *ui.Context, item totp.Account, now time.Time) {
-	ui.Column(c).Radius(15).Background(kit.Paper).Border(1, kit.Line).Padding(20, 22).Gap(12).Children(func() {
-		ui.Row(c).Gap(10).Children(func() {
-			kit.Text(c, "核对验证码", 16, kit.Ink).Bold()
-			kit.Text(c, "可选", 12, kit.Muted).Background(kit.Bg).Padding(3, 7).Radius(6)
-		})
-		ui.Row(c).Gap(12).Children(func() {
-			n := item.Digits
-			if n == 0 {
-				n = 6
-			}
-			field := ui.TextInput(c.Key(a.generation), &a.candidate).Label("待核对验证码").Grow(1).MinWidth(0).Height(40).PaddingX(12).Placeholder(fmt.Sprintf("输入需要核对的 %d 位验证码", n))
-			if field.Changed() {
-				a.checked = time.Time{}
-			}
-			ready := item.Valid() && strings.TrimSpace(a.candidate) != ""
-			if kit.Action(c, "核对", check, kit.Paper, kit.Accent, ready) || (ready && field.Submitted()) {
-				a.checked = now
-				c.Invalidate()
-			}
-		})
-		msg, color := "仅核对当前时间段的验证码，请确保电脑时间准确。", kit.Muted
-		if !a.checked.IsZero() && item.Valid() {
-			if a.checked.Unix()/int64(item.Period) != now.Unix()/int64(item.Period) {
-				msg = "验证码已刷新，请重新核对。"
-			} else if item.Matches(a.candidate, now) {
-				msg = "验证通过，与当前动态码一致。"
-				color = kit.Green
-			} else {
-				msg = "验证码不匹配，请检查密钥、验证码和系统时间。"
-				color = kit.Danger
-			}
-		}
-		kit.Text(c, msg, 13, color)
-	})
-}
+func (a *App) picker() {
+	ui.Dialog(a.picking, func(panel ui.Element) {
+		ui.Column().Style(s.Width(395), s.Padding(8), s.Gap(14)).Children(func() {
+			kit.Text("选择账户", 20, kit.Ink).Style(s.FontWeight(s.Bold))
+			ui.Show(func() bool { return len(a.accounts.Get()) == 0 }, func() {
+				ui.Column().Style(s.Height(130), s.Width(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(12)).Children(func() {
+					kit.Icon(inbox, 32, kit.Muted)
+					kit.Text("暂无已保存账户", 15, kit.Ink).Style(s.FontWeight(s.Bold))
+					kit.Text("在临时验证中输入密钥，点击「保存账户」。", 13, kit.Muted)
+				})
+			}, func() {
+				firstMatch := func() int {
+					q := strings.ToLower(strings.TrimSpace(a.query.Peek()))
+					for i, item := range a.accounts.Peek() {
+						if strings.Contains(strings.ToLower(item.Name), q) {
+							return i
+						}
+					}
+					return -1
+				}
+				ui.SearchField(a.query).
+					Placeholder("搜索账户").
+					OnSubmit(func() {
+						if first := firstMatch(); first >= 0 {
+							a.selectAccount(first)
+							a.picking.Set(false)
+						}
+					}).
+					AutoFocus().
+					Label("搜索账户").
+					Style(s.Height(38), s.Width(s.Fill))
 
-func (a *App) dialogs(c *ui.Context) {
-	ui.Modal(c, &a.editing, func() {
-		ui.Column(c).Width(355).Gap(15).Padding(8).Children(func() {
-			title := "保存账户"
-			if a.selected >= 0 {
-				title = "重命名账户"
-			}
-			kit.Text(c, title, 20, kit.Ink).Bold()
-			kit.Text(c, "名称和密钥将使用当前 Windows 用户加密保存。", 13, kit.Muted)
-			input := ui.TextInput(c.Key("account-name"), &a.name).AutoFocus().Label("账户名称").Height(41).PaddingX(11).Placeholder("账户名称，例如 工作邮箱")
-			if a.formError != "" {
-				kit.Text(c, a.formError, 13, kit.Danger)
-			}
-			ui.Row(c).Justify(ui.End).Gap(10).Children(func() {
-				if kit.Action(c, "取消", nil, kit.Ink, kit.Bg, true) {
-					a.editing = false
+				scrollH := func() s.Length {
+					return s.Px(float32(min(5, len(a.accounts.Get())) * 46))
 				}
-				if kit.Action(c, "保存", nil, kit.Paper, kit.Accent, true) || input.Submitted() {
-					a.save()
-					c.Invalidate()
-				}
+				ui.ScrollView().Style(s.Height(scrollH), s.Width(s.Fill), s.Gap(4)).Children(func() {
+					ui.Dynamic(func() {
+						q := strings.ToLower(strings.TrimSpace(a.query.Get()))
+						list := a.accounts.Get()
+						found := false
+						for i, item := range list {
+							if !strings.Contains(strings.ToLower(item.Name), q) {
+								continue
+							}
+							found = true
+							idx := i
+							name := item.Name
+							isSel := func() bool { return a.selected.Get() == idx }
+							ui.ButtonBase().Label(name).Style(
+								s.Width(s.Fill),
+								s.Height(42),
+								s.Gap(10),
+								s.Radius(8),
+								s.Padding(0, 10),
+								s.Align(s.Center),
+								s.Hover(s.Background(kit.Paper)),
+								s.When(isSel, s.Background(kit.Pale)),
+							).OnClick(func() {
+								a.selectAccount(idx)
+								a.picking.Set(false)
+							}).Children(func() {
+								kit.Icon(key, 17, kit.Accent)
+								kit.Text(name, 14, kit.Ink).Tooltip(name).Style(s.NoWrap(true), s.Grow(1), s.MinWidth(0))
+								ui.Show(isSel, func() {
+									kit.Icon(check, 16, kit.Accent)
+								})
+							})
+						}
+						if !found {
+							kit.Text("没有匹配的账户", 13, kit.Muted).Style(s.Padding(10))
+						}
+					})
+				})
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End)).Children(func() {
+				kit.Action("关闭", nil, kit.Ink, kit.Paper, func() {
+					a.picking.Set(false)
+				})
 			})
 		})
 	})
-	if a.selected >= 0 {
-		if ui.AlertDialog(c, &a.deleting, "删除账户？", "将移除「"+a.accounts[a.selected].Name+"」的本地密钥。请确认已有备份或其他登录方式。", "删除", "取消") == 0 {
-			a.remove()
-			c.Invalidate()
+}
+
+func (a *App) accountHeader() {
+	selectedItem := func() (totp.Account, bool) {
+		idx := a.selected.Get()
+		list := a.accounts.Get()
+		if idx >= 0 && idx < len(list) {
+			return list[idx], true
 		}
+		return totp.Account{}, false
 	}
+	title := func() string {
+		if it, ok := selectedItem(); ok {
+			return it.Name
+		}
+		return ""
+	}
+	meta := func() string {
+		if it, ok := selectedItem(); ok {
+			return fmt.Sprintf("已加密保存    ·    %s    ·    %d 位    ·    %d 秒", it.Algorithm, it.Digits, it.Period)
+		}
+		return ""
+	}
+
+	ui.Row().Style(
+		s.Width(s.Fill),
+		s.Gap(8),
+		s.Height(75),
+		s.Padding(0, 15),
+		s.Background(kit.Paper),
+		s.BorderWidth(1),
+		s.BorderColor(kit.Line),
+		s.Radius(12),
+		s.Align(s.Center),
+	).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Gap(5)).Children(func() {
+			kit.Text(title, 17, kit.Ink).Tooltip(title).Style(s.FontWeight(s.Bold), s.NoWrap(true))
+			kit.Text(meta, 13, kit.Muted).Style(s.NoWrap(true))
+		})
+		kit.Small("重命名", edit, kit.Muted, func() {
+			idx := a.selected.Peek()
+			list := a.accounts.Peek()
+			if idx >= 0 && idx < len(list) {
+				a.name.Set(list[idx].Name)
+				a.formError.Set("")
+				a.editing.Set(true)
+			}
+		})
+		kit.Small("删除账户", trash, kit.Danger, func() {
+			a.deleting.Set(true)
+		})
+	})
+}
+
+func (a *App) input() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(9)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Height(32), s.Gap(7), s.Align(s.Center)).Children(func() {
+			kit.Icon(key, 17, kit.Muted)
+			kit.Text("验证密钥", 14, kit.Ink).Style(s.FontWeight(s.Semibold))
+			ui.Spacer()
+			ui.Show(func() bool { return a.secret.Get() == "" }, func() {
+				kit.Text("临时使用，不自动保存", 12, kit.Muted)
+			}, func() {
+				kit.Small("清空密钥", trash, kit.Muted, func() {
+					a.selectAccount(-1)
+				})
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(9), s.Align(s.Center)).Children(func() {
+			ui.Row().Style(
+				s.Grow(1),
+				s.MinWidth(0),
+				s.Radius(10),
+				s.Background(kit.Paper),
+				s.BorderWidth(1),
+				s.BorderColor(kit.Line),
+				s.Padding(4, 6, 4, 14),
+				s.Height(46),
+				s.Align(s.Center),
+			).Children(func() {
+				ui.Dynamic(func() {
+					_ = a.generation.Get()
+					ui.TextInputBase(a.secret).
+						Placeholder("输入 Base32 密钥或 otpauth:// 链接").
+						Password(func() bool { return !a.reveal.Get() }).
+						OnChange(func() {
+							a.resetCheck()
+						}).
+						Label("输入密钥").
+						Style(s.Grow(1), s.MinWidth(0), s.Height(34))
+				})
+				caption := func() string {
+					if a.reveal.Get() {
+						return "隐藏密钥"
+					}
+					return "显示密钥"
+				}
+				ic := func() *ui.SVG {
+					if a.reveal.Get() {
+						return hide
+					}
+					return eye
+				}
+				ui.ButtonBase().Label(caption).Tooltip(caption).Style(
+					s.Width(32),
+					s.Height(32),
+					s.Align(s.Center),
+					s.Justify(s.Center),
+					s.Radius(7),
+					s.NoShrink(true),
+					s.Hover(s.Background(kit.Pale)),
+				).OnClick(func() {
+					a.reveal.Set(!a.reveal.Peek())
+				}).Children(func() {
+					ui.Icon(ic).Style(s.FontSize(18), s.TextColor(kit.Muted))
+				})
+			})
+			kit.Action("粘贴", paste, kit.Accent, kit.Pale, func() {
+				text := strings.TrimSpace(a.clip.ReadText())
+				if text != "" {
+					a.selectAccount(-1)
+					a.secret.Set(text)
+					a.tick.Set(a.clock())
+				}
+			})
+		})
+	})
+}
+
+func (a *App) verify() {
+	placeholder := func() string {
+		item, err := a.current()
+		n := 6
+		if err == nil && item.Digits != 0 {
+			n = item.Digits
+		}
+		return fmt.Sprintf("输入需要核对的 %d 位验证码", n)
+	}
+	ready := func() bool {
+		item, err := a.current()
+		return err == nil && item.Valid() && strings.TrimSpace(a.candidate.Get()) != ""
+	}
+	doCheck := func() {
+		item, err := a.currentPeek()
+		if err != nil || !item.Valid() || strings.TrimSpace(a.candidate.Peek()) == "" {
+			return
+		}
+		now := a.clock()
+		a.tick.Set(now)
+		a.checked.Set(now)
+	}
+	statusMsg := func() string {
+		checked := a.checked.Get()
+		item, err := a.current()
+		now := a.tick.Get()
+		if checked.IsZero() || err != nil || !item.Valid() {
+			return "仅核对当前时间段的验证码，请确保电脑时间准确。"
+		}
+		if checked.Unix()/int64(item.Period) != now.Unix()/int64(item.Period) {
+			return "验证码已刷新，请重新核对。"
+		}
+		if item.Matches(a.candidate.Get(), now) {
+			return "验证通过，与当前动态码一致。"
+		}
+		return "验证码不匹配，请检查密钥、验证码和系统时间。"
+	}
+	statusColor := func() s.Color {
+		checked := a.checked.Get()
+		item, err := a.current()
+		now := a.tick.Get()
+		if checked.IsZero() || err != nil || !item.Valid() {
+			return kit.Muted
+		}
+		if checked.Unix()/int64(item.Period) != now.Unix()/int64(item.Period) {
+			return kit.Muted
+		}
+		if item.Matches(a.candidate.Get(), now) {
+			return kit.Green
+		}
+		return kit.Danger
+	}
+
+	ui.Column().Style(
+		s.Width(s.Fill),
+		s.Radius(15),
+		s.Background(kit.Paper),
+		s.BorderWidth(1),
+		s.BorderColor(kit.Line),
+		s.Padding(20, 22),
+		s.Gap(12),
+	).Children(func() {
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			kit.Text("核对验证码", 16, kit.Ink).Style(s.FontWeight(s.Bold))
+			kit.Text("可选", 12, kit.Muted).Style(s.Background(kit.Bg), s.Padding(3, 7), s.Radius(6))
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Center)).Children(func() {
+			ui.Dynamic(func() {
+				_ = a.generation.Get()
+				ui.TextInput(a.candidate).
+					Placeholder(placeholder).
+					OnChange(func() {
+						a.checked.Set(time.Time{})
+					}).
+					OnSubmit(doCheck).
+					Label("待核对验证码").
+					Style(s.Grow(1), s.MinWidth(0), s.Height(40), s.Padding(0, 12))
+			})
+			kit.ActionDyn("核对", check, kit.Paper, kit.Accent, ready, doCheck)
+		})
+		ui.Text(statusMsg).Style(s.FontSize(13), s.TextColor(statusColor))
+	})
+}
+
+func (a *App) dialogs() {
+	ui.Dialog(a.editing, func(panel ui.Element) {
+		ui.Column().Style(s.Width(355), s.Gap(15), s.Padding(8)).Children(func() {
+			title := func() string {
+				if a.selected.Get() >= 0 {
+					return "重命名账户"
+				}
+				return "保存账户"
+			}
+			kit.Text(title, 20, kit.Ink).Style(s.FontWeight(s.Bold))
+			kit.Text("名称和密钥将使用当前 Windows 用户加密保存。", 13, kit.Muted)
+			ui.TextInput(a.name).
+				Placeholder("账户名称，例如 工作邮箱").
+				OnSubmit(a.save).
+				AutoFocus().
+				Label("账户名称").
+				Style(s.Height(41), s.Width(s.Fill), s.Padding(0, 11))
+			ui.Show(func() bool { return a.formError.Get() != "" }, func() {
+				kit.Text(a.formError, 13, kit.Danger)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Justify(s.End), s.Gap(10)).Children(func() {
+				kit.Action("取消", nil, kit.Ink, kit.Bg, func() {
+					a.editing.Set(false)
+				})
+				kit.Action("保存", nil, kit.Paper, kit.Accent, a.save)
+			})
+		})
+	})
+
+	ui.AlertDialog(
+		a.deleting,
+		"删除账户？",
+		func() string {
+			idx := a.selected.Get()
+			list := a.accounts.Get()
+			if idx >= 0 && idx < len(list) {
+				return "将移除「" + list[idx].Name + "」的本地密钥。请确认已有备份或其他登录方式。"
+			}
+			return "将移除本地密钥。请确认已有备份或其他登录方式。"
+		},
+		ui.AlertButton{Label: "删除", Destructive: true, OnClick: a.remove},
+		ui.AlertButton{Label: "取消"},
+	)
 }
