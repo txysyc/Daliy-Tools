@@ -17,6 +17,8 @@ import (
 const (
 	// VaultFileName is the encrypted 2FA account store filename.
 	VaultFileName = "accounts.vault"
+	// ChatGPTVaultFileName is the encrypted ChatGPT account store filename.
+	ChatGPTVaultFileName = "chatgpt.vault"
 	// GeoIPDirName is the subdirectory storing offline MaxMind MMDB files.
 	GeoIPDirName = "geoip"
 	// BinDirName is the subdirectory storing optional downloaded binaries (e.g. xray.exe).
@@ -36,11 +38,12 @@ type bootstrapConfig struct {
 
 // MigrateReport describes what was moved during a data directory migration.
 type MigrateReport struct {
-	FromDir    string
-	ToDir      string
-	MovedVault bool
-	MovedGeoIP []string
-	MovedXray  bool
+	FromDir           string
+	ToDir             string
+	MovedVault        bool
+	MovedChatGPTVault bool
+	MovedGeoIP        []string
+	MovedXray         bool
 }
 
 // Manager isolates data directory resolution and migration around a fixed defaultDir.
@@ -72,6 +75,9 @@ func IsCustomDir() bool { return defaultManager.IsCustomDir() }
 
 // VaultPath returns the full path to accounts.vault in the active data directory.
 func VaultPath() string { return defaultManager.VaultPath() }
+
+// ChatGPTVaultPath returns the full path to chatgpt.vault in the active data directory.
+func ChatGPTVaultPath() string { return defaultManager.ChatGPTVaultPath() }
 
 // GeoIPDir returns the full path to the geoip subdirectory in the active data directory.
 func GeoIPDir() string { return defaultManager.GeoIPDir() }
@@ -111,6 +117,10 @@ func (m *Manager) IsCustomDir() bool {
 
 func (m *Manager) VaultPath() string {
 	return filepath.Join(m.DataDir(), VaultFileName)
+}
+
+func (m *Manager) ChatGPTVaultPath() string {
+	return filepath.Join(m.DataDir(), ChatGPTVaultFileName)
 }
 
 func (m *Manager) GeoIPDir() string {
@@ -225,6 +235,35 @@ func (m *Manager) Migrate(targetDir string) (MigrateReport, error) {
 		report.MovedVault = true
 	}
 
+	srcGPTVault := filepath.Join(from, ChatGPTVaultFileName)
+	dstGPTVault := filepath.Join(to, ChatGPTVaultFileName)
+	srcGPTExists := regularFileExists(srcGPTVault)
+	dstGPTExists := regularFileExists(dstGPTVault)
+
+	// Protect against silently overwriting a different ChatGPT vault in targetDir.
+	if srcGPTExists && dstGPTExists {
+		srcSum, err := fileSHA256(srcGPTVault)
+		if err != nil {
+			return MigrateReport{}, fmt.Errorf("读取源 ChatGPT 账户库失败：%w", err)
+		}
+		dstSum, err := fileSHA256(dstGPTVault)
+		if err != nil {
+			return MigrateReport{}, fmt.Errorf("读取目标 ChatGPT 账户库失败：%w", err)
+		}
+		if !bytes.Equal(srcSum[:], dstSum[:]) {
+			return MigrateReport{}, errors.New("目标目录已存在不同的 chatgpt.vault，已中止迁移以防覆盖 ChatGPT 账户")
+		}
+	}
+
+	if srcGPTExists {
+		if !dstGPTExists {
+			if err := copyFileVerified(srcGPTVault, dstGPTVault); err != nil {
+				return MigrateReport{}, fmt.Errorf("迁移 chatgpt.vault 失败：%w", err)
+			}
+		}
+		report.MovedChatGPTVault = true
+	}
+
 	srcGeoDir := filepath.Join(from, GeoIPDirName)
 	dstGeoDir := filepath.Join(to, GeoIPDirName)
 	var copiedGeo []string
@@ -267,6 +306,10 @@ func (m *Manager) Migrate(targetDir string) (MigrateReport, error) {
 	if report.MovedVault {
 		_ = os.Remove(srcVault)
 		_ = os.Remove(srcVault + ".lock")
+	}
+	if report.MovedChatGPTVault {
+		_ = os.Remove(srcGPTVault)
+		_ = os.Remove(srcGPTVault + ".lock")
 	}
 	for _, name := range copiedGeo {
 		_ = os.Remove(filepath.Join(srcGeoDir, name))

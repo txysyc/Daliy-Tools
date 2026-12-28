@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"dailytools/internal/authui"
+	"dailytools/internal/chatgpt"
+	"dailytools/internal/chatgptui"
 	"dailytools/internal/codexui"
 	"dailytools/internal/codexws"
 	"dailytools/internal/donutui"
@@ -30,6 +32,16 @@ func (fixtures) Load() ([]totp.Account, error) {
 func (fixtures) Save([]totp.Account) error { return nil }
 func (fixtures) ReadText() string          { return "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" }
 func (fixtures) WriteText(string)          {}
+
+type gptFixtures struct{ items []chatgpt.Account }
+
+func (g *gptFixtures) Load() ([]chatgpt.Account, error) {
+	return g.items, nil
+}
+func (g *gptFixtures) Save(items []chatgpt.Account) error {
+	g.items = items
+	return nil
+}
 
 func assertClean(t *testing.T, tt *ui.Tester) {
 	t.Helper()
@@ -53,6 +65,17 @@ func TestDesktop(t *testing.T) {
 		t.Fatal("missing embedded documents")
 	}
 	a := authui.New(fixtures{}, fixtures{}, func() time.Time { return time.Unix(72, 0) })
+	gpt := chatgptui.New(&gptFixtures{items: []chatgpt.Account{
+		{
+			ID:       "gpt-demo-1",
+			Username: "fake-demo@example.invalid",
+			Password: "FakePassword!2026",
+			Secret:   "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+			MailURL:  "https://mail.example.invalid/demo",
+			Groups:   []string{"TEAM1X"},
+		},
+	}}, fixtures{}, func() time.Time { return time.Unix(72, 0) })
+	gpt.SetOpenURL(func(string) {})
 	codex := codexui.New(`C:\demo\.codex`, func(context.Context, string) (codexws.Report, error) {
 		return codexws.Report{
 			Dir:          `C:\demo\.codex`,
@@ -67,11 +90,16 @@ func TestDesktop(t *testing.T) {
 	donutApp := donutui.New(fixtures{}, func() time.Time { return time.Unix(72, 0) })
 	app := shell.New(meta.Name, meta.Version, guide, notices,
 		authTool(a),
+		chatgptTool(gpt),
 		codexTool(codex),
 		donutSubTool(donutApp),
 		donutIPTool(donutApp),
 		donutChainTool(donutApp),
 	)
+	a.SetLinkedProvider(gpt.LinkedAccounts, gpt.LinkedAccountsPeek, func(accountID string) {
+		app.OpenID(chatgptui.ToolID)
+		gpt.FocusAccount(accountID)
+	})
 	settings := settingsui.New(nil, donutApp, settingsui.Hooks{Version: meta.Version})
 	app.SetSettingsView(settings.View)
 	tt := ui.NewTester(app.View, 1080, 740)
@@ -104,9 +132,12 @@ func TestDesktop(t *testing.T) {
 	snap("code")
 	click("我的账户")
 	snap("accounts")
-	click("关闭")
-	if !tt.HasText("359 152") {
-		t.Fatal("dismissal lost input")
+	if !tt.HasText("ChatGPT") || !tt.HasText("fake-demo@example.invalid") || !tt.HasText("工作邮箱") {
+		t.Fatal("accounts full page should list saved and ChatGPT-referenced entries", tt.Texts())
+	}
+	click("临时验证")
+	if tt.HasText("359 152") {
+		t.Fatal("switching tabs clears temporary input")
 	}
 	click("使用指南")
 	snap("help")
@@ -134,6 +165,32 @@ func TestDesktop(t *testing.T) {
 		t.Fatal("account not cleared")
 	}
 	tt.Resize(1080, 740)
+	click("ChatGPT 账号")
+	if !tt.HasText("fake-demo@example.invalid") || !tt.HasText("查看动态码") || !tt.HasText("打开邮箱") {
+		t.Fatal("chatgpt tool collapsed default", tt.Texts())
+	}
+	if tt.HasText("359 152") || tt.HasText("在 2FA 中打开") {
+		t.Fatal("chatgpt tool must stay collapsed and never jump to 2FA page", tt.Texts())
+	}
+	snap("chatgpt-shell")
+	click("查看动态码")
+	if !tt.HasText("359 152") || !tt.HasText("动态验证码") {
+		t.Fatal("chatgpt tool expanded 2FA", tt.Texts())
+	}
+	snap("chatgpt-shell-2fa")
+	click("2FA 验证器")
+	click("我的账户")
+	if !tt.HasText("fake-demo@example.invalid") || !tt.HasText("ChatGPT") || !tt.HasText("引用") {
+		t.Fatal("linked chatgpt account on 2fa page", tt.Texts())
+	}
+	click("fake-demo@example.invalid")
+	if !tt.HasText("359 152") || !tt.HasText("管理账号") || !tt.HasText("ChatGPT") {
+		t.Fatal("linked chatgpt 2fa active", tt.Texts())
+	}
+	click("管理账号")
+	if !tt.HasText("fake-demo@example.invalid") {
+		t.Fatal("jump back from 2fa to chatgpt", tt.Texts())
+	}
 	click("Codex 协议")
 	tt.Advance(20 * time.Millisecond)
 	if !tt.HasText("Codex 协议分析") || !tt.HasText("示例 WS 对话") {

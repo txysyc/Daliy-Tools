@@ -9,6 +9,8 @@ import (
 
 	"dailytools/internal/appdata"
 	"dailytools/internal/authui"
+	"dailytools/internal/chatgpt"
+	"dailytools/internal/chatgptui"
 	"dailytools/internal/codexui"
 	"dailytools/internal/codexws"
 	"dailytools/internal/donutui"
@@ -44,22 +46,59 @@ func main() {
 			vaultStore = db
 			storage = db
 		}
+		var gptStore *vault.ChatGPTStore
+		var gptStorage chatgptui.Storage
+		if db, err := vault.DefaultChatGPT(); err == nil {
+			gptStore = db
+			gptStorage = db
+		}
 		auth := authui.New(storage, mygo.Clipboard, time.Now)
+		gpt := chatgptui.New(gptStorage, mygo.Clipboard, time.Now)
 		codex := codexui.New(codexws.DefaultDir(), codexws.ScanDir, mygo.Clipboard, time.Now)
 		donutApp := donutui.New(mygo.Clipboard, time.Now)
 		app := shell.New(meta.Name, meta.Version, guide, notices,
 			authTool(auth),
+			chatgptTool(gpt),
 			codexTool(codex),
 			donutSubTool(donutApp),
 			donutIPTool(donutApp),
 			donutChainTool(donutApp),
 		)
+		auth.SetLinkedProvider(gpt.LinkedAccounts, gpt.LinkedAccountsPeek, func(accountID string) {
+			app.OpenID(chatgptui.ToolID)
+			gpt.FocusAccount(accountID)
+		})
 		win := mygo.NewWindow(mygo.WindowOptions{
 			Title: meta.Name, StateKey: "main",
 			Width: 1080, Height: 740, MinWidth: 840, MinHeight: 600,
 			BackgroundColor: "#F5F7FC", Content: ui.View(app.View),
 		})
 		codex.SetUpdater(win.Update)
+		gpt.SetUpdater(win.Update)
+		gpt.SetOpenURL(func(rawURL string) {
+			if chatgpt.IsSafeMailURL(rawURL) {
+				_ = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", rawURL).Start()
+			}
+		})
+		gpt.SetOpenFile(func(title string, extensions []string, done func(string)) {
+			go func() {
+				var filters []mygo.FileFilter
+				if len(extensions) > 0 {
+					filters = []mygo.FileFilter{
+						{Name: "文本文件", Extensions: extensions},
+						{Name: "所有文件", Extensions: []string{"*"}},
+					}
+				}
+				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+					Parent:  win,
+					Title:   title,
+					Filters: filters,
+				})
+				if err == nil && len(paths) > 0 {
+					done(paths[0])
+				}
+			}()
+		})
 		codex.SetPicker(func(current string, done func(string)) {
 			go func() {
 				paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
@@ -147,6 +186,10 @@ func main() {
 					vaultStore.SetPath(appdata.VaultPath())
 					_ = auth.Reload()
 				}
+				if gptStore != nil {
+					gptStore.SetPath(appdata.ChatGPTVaultPath())
+					_ = gpt.Reload()
+				}
 				donutApp.RefreshGeoIP(appdata.GeoIPDir())
 				donutApp.RefreshXray()
 			},
@@ -160,21 +203,29 @@ func main() {
 
 var (
 	groupSecurity = kit.SVG("M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3 M12 14v3")
-	groupDev      = kit.SVG("M8 8l-5 4 5 4 M16 8l5 4-5 4 M14 5l-4 14")
+	groupCodex    = kit.SVG("M8 8l-5 4 5 4 M16 8l5 4-5 4 M14 5l-4 14")
 	groupNetwork  = kit.SVG("M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0 M2 12h20 M12 2a15 15 0 0 1 0 20 a15 15 0 0 1 0-20")
 )
 
 func authTool(auth *authui.App) shell.Tool {
 	return shell.Tool{
 		ID: "totp", Name: "2FA 验证器", Group: "安全", GroupIcon: groupSecurity,
-		Keywords: "动态码 验证码 双重身份验证 OTP TOTP authenticator",
+		Keywords: "动态码 验证码 双重身份验证 OTP TOTP authenticator ChatGPT 标注",
 		Icon:     authui.Icon, View: auth.View, Leave: auth.Leave,
+	}
+}
+
+func chatgptTool(gpt *chatgptui.App) shell.Tool {
+	return shell.Tool{
+		ID: chatgptui.ToolID, Name: "ChatGPT 账号", Group: "Codex", GroupIcon: groupCodex,
+		Keywords: "chatgpt codex openai 账号 密码 2fa team1x team5x team10x plus pro100 pro200 pro500 分组 存储",
+		Icon:     chatgptui.Icon, View: gpt.View, Leave: gpt.Leave,
 	}
 }
 
 func codexTool(codex *codexui.App) shell.Tool {
 	return shell.Tool{
-		ID: "codex-ws", Name: "Codex 协议", Group: "开发", GroupIcon: groupDev,
+		ID: "codex-ws", Name: "Codex 协议", Group: "Codex", GroupIcon: groupCodex,
 		Keywords: "codex ws websocket http sse 协议 对话 分析 日志 responses",
 		Icon:     codexui.Icon, View: codex.View, Leave: codex.Leave,
 	}

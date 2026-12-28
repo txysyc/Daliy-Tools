@@ -27,6 +27,7 @@ func TestManagerMigrateAndRestore(t *testing.T) {
 	}
 
 	writeTestFile(t, filepath.Join(defDir, VaultFileName), "cipher-vault-v1")
+	writeTestFile(t, filepath.Join(defDir, ChatGPTVaultFileName), "cipher-chatgpt-v1")
 	writeTestFile(t, filepath.Join(defDir, GeoIPDirName, geoIPCityFile), "city-bytes")
 	writeTestFile(t, filepath.Join(defDir, GeoIPDirName, geoIPASNFile), "asn-bytes")
 	writeTestFile(t, filepath.Join(defDir, BinDirName, XrayFileName), "MZ-xray-binary")
@@ -35,7 +36,7 @@ func TestManagerMigrateAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Migrate failed: %v", err)
 	}
-	if !rep.MovedVault || len(rep.MovedGeoIP) != 2 || !rep.MovedXray {
+	if !rep.MovedVault || !rep.MovedChatGPTVault || len(rep.MovedGeoIP) != 2 || !rep.MovedXray {
 		t.Fatalf("unexpected report: %+v", rep)
 	}
 	if m.DataDir() != customDir || !m.IsCustomDir() {
@@ -46,6 +47,12 @@ func TestManagerMigrateAndRestore(t *testing.T) {
 	}
 	if regularFileExists(filepath.Join(defDir, VaultFileName)) {
 		t.Fatal("old vault should be removed after migration")
+	}
+	if !regularFileExists(filepath.Join(customDir, ChatGPTVaultFileName)) {
+		t.Fatal("chatgpt vault not moved to customDir")
+	}
+	if regularFileExists(filepath.Join(defDir, ChatGPTVaultFileName)) {
+		t.Fatal("old chatgpt vault should be removed after migration")
 	}
 	if !regularFileExists(filepath.Join(customDir, GeoIPDirName, geoIPCityFile)) ||
 		!regularFileExists(filepath.Join(customDir, GeoIPDirName, geoIPASNFile)) {
@@ -66,15 +73,16 @@ func TestManagerMigrateAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Restore Migrate failed: %v", err)
 	}
-	if !rep2.MovedVault || len(rep2.MovedGeoIP) != 2 || !rep2.MovedXray {
+	if !rep2.MovedVault || !rep2.MovedChatGPTVault || len(rep2.MovedGeoIP) != 2 || !rep2.MovedXray {
 		t.Fatalf("unexpected restore report: %+v", rep2)
 	}
 	if m.DataDir() != defDir || m.IsCustomDir() {
 		t.Fatalf("expected restored default dir, got %q (custom=%v)", m.DataDir(), m.IsCustomDir())
 	}
 	if !regularFileExists(filepath.Join(defDir, VaultFileName)) ||
+		!regularFileExists(filepath.Join(defDir, ChatGPTVaultFileName)) ||
 		!regularFileExists(filepath.Join(defDir, BinDirName, XrayFileName)) {
-		t.Fatal("vault or xray.exe not restored to defaultDir")
+		t.Fatal("vault, chatgpt vault, or xray.exe not restored to defaultDir")
 	}
 }
 
@@ -109,5 +117,19 @@ func TestManagerMigrateRejectsConflictsAndNesting(t *testing.T) {
 	// Both files untouched
 	if b, _ := os.ReadFile(filepath.Join(target, VaultFileName)); string(b) != "vault-B" {
 		t.Fatalf("target vault was modified: %q", string(b))
+	}
+
+	// Conflicting chatgpt.vault in target
+	gptTarget := filepath.Join(root, "other-gpt")
+	writeTestFile(t, filepath.Join(defDir, ChatGPTVaultFileName), "gpt-A")
+	writeTestFile(t, filepath.Join(gptTarget, ChatGPTVaultFileName), "gpt-B")
+	if _, err := m.Migrate(gptTarget); err == nil {
+		t.Fatal("expected error when target has different chatgpt.vault")
+	}
+	if m.DataDir() != defDir {
+		t.Fatal("data dir should remain unchanged on chatgpt vault conflict")
+	}
+	if b, _ := os.ReadFile(filepath.Join(gptTarget, ChatGPTVaultFileName)); string(b) != "gpt-B" {
+		t.Fatalf("target chatgpt vault was modified: %q", string(b))
 	}
 }

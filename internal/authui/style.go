@@ -1,6 +1,9 @@
 package authui
 
-import "dailytools/internal/kit"
+import (
+	"dailytools/internal/kit"
+	s "github.com/egoist/mygo/style"
+)
 
 var (
 	Icon     = kit.SVG("M12 2 3.8 5v6.2Q4 18 12 22q8-4 8.2-10.8V5z M8.6 11.8l2.4 2.5 4.8-5")
@@ -16,4 +19,11 @@ var (
 	edit     = kit.SVG("M4 16 17 3l4 4L8 20l-5 1z M14 6l4 4")
 	lock     = kit.SVG("M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3M12 14v3")
 	inbox    = kit.SVG("M3 13l4-9h10l4 9v7H3zM3 13h5l2 3h4l2-3h5")
+	backIc   = kit.SVG("M15 18l-6-6 6-6")
+	tagIc    = kit.SVG("M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z M7 7h.01")
+	greenBg  = s.Hex("#E6F6F2")
+	amber    = s.Hex("#B45309")
+	amberBg  = s.Hex("#FEF3C7")
+	grayBg   = s.Hex("#EDF1F7")
+	dotBorder = s.Hex("#CFD8E8")
 )

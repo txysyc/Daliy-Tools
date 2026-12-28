@@ -54,12 +54,14 @@ type App struct {
 	donut *donutui.App
 	hooks Hooks
 
-	dataDir     *ui.Signal[string]
-	defaultDir  *ui.Signal[string]
-	isCustom    *ui.Signal[bool]
-	vaultExists *ui.Signal[bool]
-	vaultSize   *ui.Signal[int64]
-	migrating   *ui.Signal[bool]
+	dataDir        *ui.Signal[string]
+	defaultDir     *ui.Signal[string]
+	isCustom       *ui.Signal[bool]
+	vaultExists    *ui.Signal[bool]
+	vaultSize      *ui.Signal[int64]
+	gptVaultExists *ui.Signal[bool]
+	gptVaultSize   *ui.Signal[int64]
+	migrating      *ui.Signal[bool]
 	notice      *ui.Signal[string]
 	errMsg      *ui.Signal[string]
 
@@ -85,6 +87,8 @@ func New(mgr *appdata.Manager, donutApp *donutui.App, hooks Hooks) *App {
 		isCustom:       ui.NewSignal(false),
 		vaultExists:    ui.NewSignal(false),
 		vaultSize:      ui.NewSignal[int64](0),
+		gptVaultExists: ui.NewSignal(false),
+		gptVaultSize:   ui.NewSignal[int64](0),
 		migrating:      ui.NewSignal(false),
 		notice:         ui.NewSignal(""),
 		errMsg:         ui.NewSignal(""),
@@ -136,6 +140,13 @@ func (a *App) activeVaultPath() string {
 	return appdata.VaultPath()
 }
 
+func (a *App) activeChatGPTVaultPath() string {
+	if a.mgr != nil {
+		return a.mgr.ChatGPTVaultPath()
+	}
+	return appdata.ChatGPTVaultPath()
+}
+
 func (a *App) runMigrate(target string) (appdata.MigrateReport, error) {
 	if a.mgr != nil {
 		return a.mgr.Migrate(target)
@@ -155,6 +166,14 @@ func (a *App) refreshDataDir() {
 	} else {
 		a.vaultExists.Set(false)
 		a.vaultSize.Set(0)
+	}
+	gptSt, gptErr := os.Stat(a.activeChatGPTVaultPath())
+	if gptErr == nil && !gptSt.IsDir() {
+		a.gptVaultExists.Set(true)
+		a.gptVaultSize.Set(gptSt.Size())
+	} else {
+		a.gptVaultExists.Set(false)
+		a.gptVaultSize.Set(0)
 	}
 }
 
@@ -182,6 +201,9 @@ func (a *App) startMigrate(target string) {
 			var parts []string
 			if rep.MovedVault {
 				parts = append(parts, "2FA 账户库")
+			}
+			if rep.MovedChatGPTVault {
+				parts = append(parts, "ChatGPT 账户库")
 			}
 			if len(rep.MovedGeoIP) > 0 {
 				parts = append(parts, fmt.Sprintf("%d 个 GeoIP 文件", len(rep.MovedGeoIP)))
@@ -517,6 +539,12 @@ func (a *App) dataDirCard() {
 					}
 					return "2FA 账户库：尚未创建"
 				}, 12, kit.Muted)
+				kit.Text(func() string {
+					if a.gptVaultExists.Get() {
+						return fmt.Sprintf("ChatGPT 账户库：chatgpt.vault (%.1f KB)", float64(a.gptVaultSize.Get())/1024)
+					}
+					return "ChatGPT 账户库：尚未创建"
+				}, 12, kit.Muted)
 				if a.donut != nil {
 					kit.Text(func() string {
 						inv := a.donut.GeoIPInventory()
@@ -535,7 +563,7 @@ func (a *App) dataDirCard() {
 			})
 		})
 
-		kit.Text("迁移会自动复制并校验 2FA 账户库（accounts.vault）和离线 GeoIP 库，校验通过后立即切换生效；若目标目录已有不同的 accounts.vault，将中止以防覆盖。", 12, kit.Muted)
+		kit.Text("迁移会自动复制并校验 2FA 账户库（accounts.vault）、ChatGPT 账户库（chatgpt.vault）和离线 GeoIP 库，校验通过后立即切换生效；若目标目录已有不同的账户库，将中止以防覆盖。", 12, kit.Muted)
 
 		ui.Row().Style(s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
 			if a.hooks.OpenDir != nil {

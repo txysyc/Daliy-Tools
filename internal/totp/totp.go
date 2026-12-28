@@ -21,6 +21,7 @@ import (
 
 type Account struct {
 	Name      string
+	Tag       string `json:"tag,omitempty"`
 	Key       []byte
 	Algorithm string
 	Digits    int
@@ -39,6 +40,21 @@ func (a Account) Valid() bool {
 func ValidName(s string) bool {
 	return strings.TrimSpace(s) != "" && utf8.RuneCountInString(s) <= 80 &&
 		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) })
+}
+
+// ValidTag validates an optional account type label (empty is allowed).
+func ValidTag(s string) bool {
+	return utf8.RuneCountInString(strings.TrimSpace(s)) <= 40 &&
+		!strings.ContainsFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf) })
+}
+
+// NormalizeTag trims whitespace and applies canonical brand casing for known labels.
+func NormalizeTag(raw string) string {
+	s := strings.TrimSpace(raw)
+	if strings.EqualFold(s, "chatgpt") {
+		return "ChatGPT"
+	}
+	return s
 }
 
 // Parse never returns a diagnostic containing the original URI or key.

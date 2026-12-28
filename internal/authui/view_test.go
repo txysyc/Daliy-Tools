@@ -92,10 +92,11 @@ func TestFlow(t *testing.T) {
 	click("保存账户")
 	click("账户名称")
 	tt.Type("工作邮箱")
+	click("标注 ChatGPT")
 	snap(t, tt, "modal")
 	click("保存")
-	if len(m.items) != 1 || a.secret.Peek() != "" || a.selected.Peek() != 0 || a.candidate.Peek() != "" {
-		t.Fatal("save")
+	if len(m.items) != 1 || m.items[0].Tag != "ChatGPT" || a.secret.Peek() != "" || a.selected.Peek() != 0 || a.candidate.Peek() != "" {
+		t.Fatalf("save mismatch: items=%+v", m.items)
 	}
 	snap(t, tt, "saved")
 	click("临时验证")
@@ -103,13 +104,21 @@ func TestFlow(t *testing.T) {
 		t.Fatal("switch")
 	}
 	click("我的账户")
+	snap(t, tt, "accounts-page")
+	if tt.HasText("选择账户") {
+		t.Fatal("accounts should be a full page instead of modal dialog")
+	}
 	click("工作邮箱")
-	click("重命名")
+	click("编辑")
+	click("账户名称")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("Daily Tools Test")
+	click("类型标注")
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Type("chatgpt")
 	click("保存")
-	if m.items[0].Name != "Daily Tools Test" {
-		t.Fatal("rename", m.items[0].Name)
+	if m.items[0].Name != "Daily Tools Test" || m.items[0].Tag != "ChatGPT" {
+		t.Fatalf("rename/tag mismatch: %+v", m.items[0])
 	}
 	click("删除账户")
 	snap(t, tt, "delete")
@@ -228,6 +237,59 @@ func TestSearch(t *testing.T) {
 	}
 	if a.selected.Peek() != 0 {
 		t.Fatal("filtered selection")
+	}
+	assertClean(t, tt)
+}
+
+func TestLinkedAccounts(t *testing.T) {
+	parsed, err := totp.Parse(sample)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := ui.NewSignalFunc([]LinkedAccount{
+		{ID: "gpt-1", Name: "fake-plus@example.invalid", Badge: "ChatGPT", Account: parsed},
+	}, nil)
+	openedID := ""
+	m := &memory{}
+	a := New(m, m, func() time.Time { return time.Unix(59, 0) })
+	a.SetLinkedProvider(linked.Get, linked.Peek, func(id string) { openedID = id })
+
+	tt := ui.NewTester(a.View, 980, 680)
+	if err := tt.Click("我的账户"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("fake-plus@example.invalid") || !tt.HasText("ChatGPT") || !tt.HasText("引用") {
+		t.Fatalf("expected linked account on full accounts page, texts=%v", tt.Texts())
+	}
+	if tt.HasText("287 082") {
+		t.Fatal("linked account code should be collapsed by default on list page")
+	}
+	// Expand inline dynamic code directly on list page.
+	if err := tt.Click("查看动态码"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("287 082") {
+		t.Fatalf("expected inline TOTP code on list card, texts=%v", tt.Texts())
+	}
+	snap(t, tt, "accounts-linked")
+	// Click account title to open full detail view.
+	if err := tt.Click("fake-plus@example.invalid"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("287 082") || !tt.HasText("管理账号") || !tt.HasText("ChatGPT") {
+		t.Fatalf("expected linked TOTP code and manage button, texts=%v", tt.Texts())
+	}
+	if err := tt.Click("管理账号"); err != nil {
+		t.Fatal(err)
+	}
+	if openedID != "gpt-1" {
+		t.Fatalf("expected openLinkedOwner(gpt-1), got %q", openedID)
+	}
+	// Calling Leave clears linked selection cleanly.
+	a.Leave()
+	tt.Advance(20 * time.Millisecond)
+	if tt.HasText("287 082") {
+		t.Fatal("expected Leave to clear linked account")
 	}
 	assertClean(t, tt)
 }
